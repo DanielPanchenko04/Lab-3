@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>GPS Візуалізація</title>
+    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; display: flex; flex-direction: column; align-items: center; background-color: #f4f4f9;}
+        .container { display: flex; width: 95%; max-width: 1400px; margin-top: 20px; gap: 20px; }
+        .controls { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); width: 300px;}
+        .controls h3 { margin-top: 0; }
+        .controls label { display: block; margin-top: 10px; font-weight: bold;}
+        .controls input { width: 100%; padding: 5px; margin-top: 5px; }
+        .controls button { margin-top: 15px; width: 100%; padding: 10px; background: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        .controls button:hover { background: #0056b3; }
+        #chart { background: white; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); flex-grow: 1; height: 700px; }
+    </style>
+</head>
+<body>
+
+    <h2>Система візуалізації GPS</h2>
+
+    <div class="container">
+        <div class="controls">
+            <h3>Налаштування емулятора</h3>
+            <label>Розмір зони (км):</label>
+            <input type="number" id="emulationZoneSize" value="200">
+
+            <label>Швидкість супутників (км/год):</label>
+            <input type="number" id="satelliteSpeed" value="100">
+
+            <label>Швидкість об'єкта (км/год):</label>
+            <input type="number" id="objectSpeed" value="10">
+
+            <label>Частота повідомлень (в сек):</label>
+            <input type="number" id="messageFrequency" value="1">
+
+            <button onclick="updateConfig()">Оновити параметри</button>
+            <div id="status" style="margin-top: 10px; color: green; font-size: 14px;"></div>
+        </div>
+
+        <div id="chart"></div>
+    </div>
+
+    <script>
+        // Ініціалізація порожнього графіка Plotly
+        const chartDiv = document.getElementById('chart');
+        Plotly.newPlot(chartDiv, [], {
+            title: 'Радар GPS координат',
+            xaxis: { title: 'X (км)' },
+            yaxis: { title: 'Y (км)' },
+            hovermode: 'closest'
+        });
+
+        // Підключення до нашого Django-вебсокета
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+        const wsUrl = wsProtocol + window.location.host + '/ws/gps/';
+        const ws = new WebSocket(wsUrl);
+
+        ws.onopen = function() {
+            console.log('Підключено до Django WebSocket');
+        };
+
+        ws.onmessage = function(event) {
+            const data = JSON.parse(event.data);
+
+            // Підготовка даних супутників
+            const sat_x = data.satellites.map(s => s.x);
+            const sat_y = data.satellites.map(s => s.y);
+            const sat_texts = data.satellites.map(s => `ID: ${s.id.substring(0,6)}...`);
+
+            // Трейс 1: Супутники
+            const traceSatellites = {
+                x: sat_x,
+                y: sat_y,
+                mode: 'markers+text',
+                type: 'scatter',
+                name: 'Супутники',
+                text: sat_texts,
+                textposition: 'top center',
+                marker: { size: 12, color: '#007bff', symbol: 'square' }
+            };
+
+            // Трейс 2: Аналітичний розрахунок (хрестики)
+            const traceAnalytical = {
+                x: [data.object_analytical.x],
+                y: [data.object_analytical.y],
+                mode: 'markers',
+                type: 'scatter',
+                name: 'Аналітичний метод',
+                marker: { size: 16, color: '#dc3545', symbol: 'cross' }
+            };
+
+            // Трейс 3: Чисельний розрахунок (кола)
+            const traceNumerical = {
+                x: [data.object_numerical.x],
+                y: [data.object_numerical.y],
+                mode: 'markers',
+                type: 'scatter',
+                name: 'Чисельний метод (Scipy)',
+                marker: { size: 14, color: '#28a745', symbol: 'circle' }
+            };
+
+            // Оновлення графіка в реальному часі
+            Plotly.react(chartDiv, [traceSatellites, traceAnalytical, traceNumerical], chartDiv.layout);
+        };
+
+        // Функція для відправки нових налаштувань через API
+        async function updateConfig() {
+            const config = {
+                emulationZoneSize: Number(document.getElementById('emulationZoneSize').value),
+                satelliteSpeed: Number(document.getElementById('satelliteSpeed').value),
+                objectSpeed: Number(document.getElementById('objectSpeed').value),
+                messageFrequency: Number(document.getElementById('messageFrequency').value)
+            };
+
+            try {
+                const response = await fetch('/api/config/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(config)
+                });
+
+                const result = await response.json();
+                const statusDiv = document.getElementById('status');
+                statusDiv.innerText = 'Налаштування оновлено!';
+                setTimeout(() => { statusDiv.innerText = ''; }, 3000);
+            } catch (error) {
+                console.error('Помилка оновлення конфігурації:', error);
+            }
+        }
+    </script>
+</body>
+</html>
